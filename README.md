@@ -1,6 +1,3 @@
-# bmw-entrynav1--entrynav-reverse-engineering
-Non-destructive reverse-engineering of the first-gen BMW EntryNav (HU_ENTRYNAV, Magneti Marelli / NVIDIA Tegra 3) — goal: Android Auto navigation on the OEM Head-Up Display.
-
 # BMW EntryNav1 → Android Auto navigation on the OEM Head-Up Display: full teardown, hardware map, measured dead-ends, and the routes still open
 
 **The goal.** Get **Android Auto turn-by-turn navigation onto the OEM Head-Up Display** of a
@@ -64,6 +61,9 @@ pool knowledge with others stuck on first-gen EntryNav.
 | IBAD | **0000246A** · FLSL 0000246E · NAVD 00001DDF |
 | I-Step / SW | **F020-15-07-501** |
 | SoC | **NVIDIA Tegra 3** (SW string `TEGRA_R19064A` → L4T R19 era; the HU's own NIC uses NVIDIA OUI `00:04:4b`) |
+| Built | 18 Oct 2015, Slovakia; Class-1 laser unit |
+| Display | "CID High" 8.8", driven over a single APIX / HSD coax (bordeaux Fakra) |
+| Diagnostic address | HU answers UDS on **`0x63`**, gateway-routed over ENET (see §3) |
 
 ---
 
@@ -71,13 +71,22 @@ pool knowledge with others stuck on first-gen EntryNav.
 
 ### NVIDIA VCM (removable card-edge module = the "computer")
 - **NVIDIA part `900-60852-4223-300 S`** (Made in China), its own **Micron NAND** (29F-series),
-  all under a **dimpled heatspreader** I chose not to remove.
+  all under a **dimpled heatspreader** I chose not to remove. Its own serial sticker is visible in
+  the photo below. (The same `900-60852` VCM reportedly appears, in pairs, in the Tesla Model S of
+  that era — a possible pinout source, see §8.)
 - This carries the **Tegra 3** and is the brains. The Tegra's USB0 / FORCE_RECOV / UART almost
   certainly leave the module **only through the card-edge fingers**.
 - Socket on the baseboard: **Yamaichi `AK 22 15366 FF`** high-pin-count edge connector
   (MXM-like). **No public pinout** for either the NVIDIA board or this socket.
 
+![The removable **NVIDIA VCM** card-edge module — Tegra 3 + its own Micron NAND under the dimpled heatspreader (left in place). This is the "computer"; its USB0 / UART / FORCE_RECOV almost certainly exit only through the card-edge fingers, which is why there is no async console on the baseboard (§4).](photos/vcm.jpg)
+
 ### Baseboard (vehicle-side carrier)
+
+![**Baseboard**, component side — the vehicle-side carrier that stays in the car. Carries the MOST/HUD gateway, the APiX2 video serializer, the CPLD, eMMC, radio and GPS. (Circled marks are my own teardown notes.)](photos/baseboard-top.jpg)
+
+![**Baseboard**, reverse side.](photos/baseboard-bottom.jpg)
+
 | Chip | Marking | Function |
 |---|---|---|
 | Power MCU **with MOST** | NXP/Freescale **SPC5668GVMG** | the HU's **MOST / HUD gateway** — the bridge to KOMBI/HUD |
@@ -112,17 +121,29 @@ shell, no filesystem. (DoIP 50160/50161 is *not* served here; that's why stock I
 couldn't connect while my own HSFZ scripts could.)
 
 **Diagnostic "enable Linux debug facilities" — CLOSED.** The job names from the NBT thread
-(`_STATUS_` / `_STEUERN_LINUX_DEBUG_FACILITIES_ACTIVATION`) exist, but on HU `0x63`:
-- `10 03` → extended session OK, `22 F186` → active session `03` confirmed.
-- `27 01/03/05` → **all `7F 27 7F`** (serviceNotSupportedInActiveSession).
-- → SecurityAccess doesn't exist in extended session; it lives behind a **programming session
-  (`10 02`)** + seed/key. F-series security is signature-based (BMW private key); E-Sys gives no
-  reusable key, and even with it a programming session only authorizes **BMW-signed** operations,
-  not your own code. Not a code-exec path.
+(`_STATUS_` / `_STEUERN_LINUX_DEBUG_FACILITIES_ACTIVATION`) exist, but on HU `0x63` (probed over
+direct HSFZ, no ISTA):
+- `10 03` → `50 03 00 32 01 F4` = extended session OK (P2 = 50 ms, P2\* = 5 s).
+- `22 F186` → `03 81` = active session **0x03** (extended) confirmed.
+- `27 01 / 03 / 05` → **all `7F 27 7F`** (serviceNotSupportedInActiveSession) — SecurityAccess is
+  not even offered in this session.
+- the activation is a RoutineControl that needs a **2-byte** routine ID; a naïve `31 03 28` returns
+  `7F 31 13` (request-out-of-range / wrong length), so the exact routine ID + control level aren't
+  publicly pinned down either.
+- → SecurityAccess lives behind a **programming session (`10 02`)** + seed/key. F-series security
+  is signature-based (BMW private key); E-Sys gives no reusable key, and even with it a programming
+  session only authorizes **BMW-signed** operations, not your own code. Not a code-exec path.
 
 **Media-USB — not an RCM path.** The only user-facing USB is a single **host-mode media port**
 (armrest). The HU reads sticks from it; it is not OTG/device and firmware updates over it are
 signed + host-mode. No solder-free USB0 there.
+
+**Baseboard connectors that look promising but aren't.** Two early leads died on closer inspection.
+A silver connector near the VCM slot that read like a **USB-C service port** in the first photos is
+a reflection off the shield edge — there is no such port. And the empty **Hirose / HRS connector**
+under the fixed sub-card is the **CD-player connector** (data/power/audio to the CD mechanism — a
+separate sub-board, ST **STA1050** + Amtek **AM5810**), not a Tegra console or USB0. Combined with
+the media-USB being host-only, **there is no solder-free USB0 anywhere on the baseboard.**
 
 **Andream aftermarket CarPlay/AA box — cannot touch the HUD.** It taps the **HU→screen video
 link** and has its **own** USB cable; the HU does not see it as a USB device, and it is **not on
@@ -133,13 +154,34 @@ Linux+Qt with no DRM, for anyone wondering about streaming apps on it.) **Its fu
 
 ## 4. The novel data: full powered header map + logic-analyzer byte analysis
 
-All headers measured **powered, contact on, DC, ground reference = a confirmed GND pin
-(Header B, top row, position 20)**. Then each candidate line was recorded in PulseView (8-ch
+All headers measured **powered, contact on, DC**, with the ground reference on a confirmed GND pin
+(**B20b** — Header B, top row, column 20). Then each candidate line was recorded in PulseView (8-ch
 24 MHz FX2 clone, fx2lafw) and the raw `.sr` decoded **byte-for-byte** (transition counts +
 run-length histograms), not read off a screenshot.
 
 > Connection trick without M/M jumpers: a paperclip in the female end of each analyzer lead,
 > into the through-hole. (Keep clips from touching — 2.54 mm pitch.)
+
+![The two baseboard signal/power connectors with **my handwritten pin-numbering** (frame from the 4K teardown video): **C** = the 2×12 signal header, **B** = the 2×20 power/ground header. The large QFP at top-left is the NXP **SAF7741HV**-class audio DSP. The per-pin tables below are keyed to exactly this numbering.](photos/headers-numbered.jpg)
+
+![Zoom on the handwritten numbering along the connector edge — the **C** (2×12) and **B** (2×20) rows, with my working marks on the pins I probed.](photos/headers-numbered-crop.jpg)
+
+**My numbering convention (used throughout §4–§5).** Every test point is written **letter + column +
+row**: the connector **letter** (**C** = the 2×12 signal header, **B** = the 2×20 power/ground
+header), the **column** number marked along the connector in the photos above, and the **row** —
+**b** = top (Dutch *boven*) / **o** = bottom (*onder*). So **B20b** = Header B, column 20, top = my
+confirmed **ground reference**; **B20o** = same column, bottom = the **8.2 V** pin that killed my
+adapter (§5); **C4b + C5o** = the 307 kHz clock + data pair; **C6o + C7o** = the fast-MHz data +
+clock pair in the scope shots below. In the per-pin tables, *top*/*bottom* are those two rows and
+"pos N" = column N.
+
+**How each pin was screened (and one red herring).** First an **unpowered diode-map** (multimeter
+diode mode) to drop the GND pins and shortlist anything reading as a signal junction; then a
+**powered DC** reading; then the logic analyzer for a verdict. One trap worth flagging: **C4b and
+C5o both read an identical ~1.54 V unpowered** — which looks exactly like a matched differential /
+UART pair, and briefly had me convinced. Under power + analyzer they are the **307 kHz clock + data
+of a synchronous bus** (below), not a UART. The diode-map shortlist is a starting point, never a
+verdict.
 
 ### Header C (2×12) — the signal header
 
@@ -158,31 +200,43 @@ run-length histograms), not read off a screenshot.
 
 ### Header B (2×20) — power/ground header
 Everything 0 V **except**:
-- **top pos 5 = 5.2 V** (a supply)
-- **bottom pos 20 = 8.2 V** ⚠️ *this is the 8 V that killed my USB-UART adapter — see §5*
+- **B5b (top, column 5) = 5.2 V** — a supply rail
+- **B20o (bottom, column 20) = 8.2 V** ⚠️ *this is the 8 V that killed my USB-UART adapter — see §5*
 
-→ **No console on Header B.** Header B top pos 20 = my safe ground.
+→ **No console on Header B.** **B20b (top, column 20) = 0 V = my confirmed ground reference** for
+every capture.
 
 ### Header A (1×5 ring header)
 All 5 pins tied = GND bus (it's the **fan connector**). No console.
 
+> Two analyzer gotchas that cost me real time: **(1)** the probe labels are off-by-one — physical
+> **CHn = PulseView D(n-1)** (a lead clipped to "CH5" shows up as D4), so label your captures by the
+> PulseView channel, not the clip. **(2)** At **1 MHz** sampling the smallest pulse (~1 µs) sits on
+> the sample floor: a genuinely fast bus reads as mush, and a "0-transition" pin can simply be a
+> lead that **wasn't making contact** — not a rail. Re-recording at **4 MHz** fixed both, and is
+> the only reason the 307 kHz bus below could be resolved at all.
+
 ### The two buses, decoded
 
 **Fast bus (positions 6–9), ~MHz, continuous:**
-- pos7 bottom = **38.2 M transitions / 50 s**, run-lengths 75%@1 µs + 25%@2 µs = one dominant
-  pattern = **clock**.
-- pos6 bottom = **11.4 M transitions**, run-lengths spread 1–12 µs = **data**.
+- **pos7 bottom (C7o)** = **38.2 M transitions / 50 s**, run-lengths 75%@1 µs + 25%@2 µs = one
+  dominant pattern = **clock**.
+- **pos6 bottom (C6o)** = **11.4 M transitions**, run-lengths spread 1–12 µs = **data**.
 - → clock+data = a **synchronous bus (SPI/eMMC/I²S)**, not UART. An async-UART decoder *did*
   produce fake "ASCII" here — that was async framing forced onto synchronous data. Written off.
 
-**Slow burst link (pos4 top = clock, pos5 bottom = data), the interesting one:**
-- At 1 MHz: pos5 = 1389 transitions/50 s (variable 1–13 µs + long idle gaps, idle-high);
-  pos4 = 6427 transitions (1–2 µs runs + idle gaps). **Both burst at the same instants**
+![PulseView capture, **C7o** (Header C, column 7, bottom): the fast ~MHz line — **38.2 M transitions in 50 s**, run-lengths 75 %@1 µs + 25 %@2 µs (one dominant period) = the synchronous-bus **clock**.](photos/scope-c7o.png)
+
+![**C6o** (Header C, column 6, bottom): the **data** line on the same bus — **11.4 M transitions**, run-lengths spread 1–12 µs. Clock + data on adjacent pins = a synchronous bus (SPI / eMMC / I²S), not a UART.](photos/scope-c6o.png)
+
+**Slow burst link (pos4 top = C4b = clock, pos5 bottom = C5o = data), the interesting one:**
+- At 1 MHz: **C5o** = 1389 transitions/50 s (variable 1–13 µs + long idle gaps, idle-high);
+  **C4b** = 6427 transitions (1–2 µs runs + idle gaps). **Both burst at the same instants**
   (~5, 8, 14, 16, 22, 23 s after power-on) — roughly **every 8 s**.
-- Re-recorded at **4 MHz** to resolve it: **pos4 = a clean 307.7 kHz clock** (median period
-  exactly 13 samples = 3.25 µs); **pos5 = data synchronously clocked by it** (64% of data edges
+- Re-recorded at **4 MHz** to resolve it: **C4b = a clean 307.7 kHz clock** (median period
+  exactly 13 samples = 3.25 µs); **C5o = data synchronously clocked by it** (64% of data edges
   land within 2 samples of a clock edge; the rest cluster exactly one clock period later — phased,
-  not the random spread you'd see from async UART). An SPI decode (clk=pos4, data=pos5) =
+  not the random spread you'd see from async UART). An SPI decode (clk=**C4b**, data=**C5o**) =
   **binary, no ASCII**.
 - → **synchronous serial bus, ~307 kHz, binary, bursting every ~8 s.** Given the chip layout this
   is almost certainly a **control/status link between the Tegra and the SPC5668 MOST gateway** —
@@ -196,12 +250,18 @@ USB0) must be on the **card-edge, under the VCM**.
 
 ## 5. Cautionary tale (please don't repeat it)
 
-I hot-probed a USB-UART adapter (set to **1.8 V**) onto Header B bottom pos 20 **without measuring
-it first**. That pin is **8.2 V**. Instant Windows chime, the FTDI dropped off USB and never
-enumerated again (VBUS LED only). **New hard rule: measure every pin's DC voltage with a
-multimeter *before* you touch it with any adapter/analyzer, and never hot-plug a powered,
-unmeasured line.** A separate note: an open MOST fiber connector will keep the ring awake (TX LED
-flickering) — reseat it or pull HU power to let it sleep; no damage, fully reversible.
+I hot-probed a USB-UART adapter (set to **1.8 V**) onto **B20o** (Header B, bottom, column 20)
+**without measuring it first**. That pin is **8.2 V** (I only measured it *after*). Instant Windows chime, the FTDI
+dropped off USB and never enumerated again — VBUS LED only, and its COM port went to a ghost device
+(`Present=False`). 8 V into a 1.8 V-logic input is simply fatal. **New hard rule: measure every
+pin's DC voltage with a multimeter *before* you touch it with any adapter or analyzer, and never
+hot-plug a powered, unmeasured line.** (I pivoted the whole console hunt to the logic analyzer after
+this — which is why §4 is analyzer data, not UART screenshots.)
+
+A second, harmless incident worth knowing: after that probe the car's **MOST ring would not sleep**
+(the optical TX LED kept flickering), even with the ignition off. Cause: an **open MOST fibre
+connector** left the ring awake. Fix: **pull the HU's quadlock power** to let the ring sleep (LED
+off), then reseat the fibre on reassembly — confirmed fully reversible, no damage, DTCs intact.
 
 ---
 
@@ -215,6 +275,19 @@ overrides the security-mode check **in RAM**, no fuse write). The blocker is pur
 **reach Tegra USB0**, which is on the card-edge. Expected RCM enumeration PID `0955:70xx/73xx`.
 *Not yet attempted* — I've chosen not to pull the VCM heatspreader or cut into the card-edge yet.
 
+Practical notes for anyone trying it:
+- **Trigger can be software.** From a boot/shell prompt you set the PMC recovery bit + reset
+  (`0x2 → 0x7000E450`, then `0x10 → 0x7000E400`; T30 values still to be verified), so no physical
+  FORCE_RECOV strap is strictly needed *if* you already have a prompt. Otherwise it's a pad/pin to
+  GND at power-on — location unknown without the card-edge pinout.
+- **Enumeration PID** in RCM/APX is `0955:70xx / 71xx / 73xx` (Ouya 7030 / Surface RT 7130 / Nexus 7
+  7330 — SKU-dependent), on **Tegra USB0**.
+- **Host matters.** The proven toolchain wants **Linux + a USB3 (XHCI) port**; the Windows path
+  (TegraRcmSmash + Zadig/libusbK on the "APX" device) is Switch/X1-oriented and **unproven on T30**.
+- The device supplies its **own BCT** via `--getbct`, so a foreign BCT/bootloader (N7, Ouya) is not
+  needed; the payload is T30-generic. A strict read-only envelope is payload → `--getbct` →
+  `--read` per partition → **STOP** (never `--download` / `--sync`).
+
 **(2) USB / update media-parser bug (solder-free).** The industry pattern (CVE-2018-9322 on
 NBT; KeenLab Black Hat USA 2019 showed the NBT nav-map-update *config* is unsigned and overflows a
 1024-byte stack buffer → root; Mazda/Subaru/Nissan parser bugs) says the update/media parser is
@@ -226,6 +299,10 @@ which needs the firmware (§7).
 **(3) EntryNav2 retrofit (pragmatic fallback).** A later EntryNav2 unit has a known-good ~€30 SSH
 method and proven wired AA on F30 330d LCI, and is fully DIY-codeable via E-Sys (CP/FSC). It
 doesn't crack EntryNav1, but it reaches the actual goal.
+
+**Cheap non-code side-step.** The baseboard **Winbond W25Q32** SPI-NOR is a plain SOIC-8 and reads
+out with a clip + a cheap programmer (no code-exec, no risk) — handy for understanding the
+SPC5668 / MOST boot side even though it can't root the Tegra by itself.
 
 ### The HUD end-point (why code-exec is worth it)
 The HUD is driven by **data over MOST**, not video: HU → KOMBI → HUD. The endpoint is MOST FBlock
@@ -252,6 +329,12 @@ BTLD 00001ABA · IBAD 0000246A · SWFL:
 to reverse). In full psdzdata these live under `psdzdata\swe\swfl\<ID>_<ver>\`. **Open question:
 is the BMW SWFL signed/encrypted?** If so, the readable firmware may exist nowhere online and only
 a NAND dump would give plaintext.
+
+For scale, the two dump targets are small: the baseboard eMMC is a ~4 GB Toshiba part and the VCM
+carries a single Micron NAND — so a full read-only RCM/`dd` dump fits comfortably on a modest SD
+card, which is what makes the **"full dump before any write"** rule cheap to honour. (My local
+psdzdata is only the *Lite* set — `cafd` present, `swfl`/`btld` empty — so it can code but not
+flash; the real blobs need a full psdzdata, which I'm sourcing separately, not from mirrors.)
 
 ---
 
