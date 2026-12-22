@@ -79,13 +79,13 @@ pool knowledge with others stuck on first-gen EntryNav.
 - Socket on the baseboard: **Yamaichi `AK 22 15366 FF`** high-pin-count edge connector
   (MXM-like). **No public pinout** for either the NVIDIA board or this socket.
 
-![The removable **NVIDIA VCM** card-edge module — Tegra 3 + its own Micron NAND under the dimpled heatspreader (left in place). This is the "computer"; its USB0 / UART / FORCE_RECOV almost certainly exit only through the card-edge fingers, which is why there is no async console on the baseboard (§4).](photos/vcm.jpg)
+![The removable **NVIDIA VCM** card-edge module — Tegra 3 + its own Micron NAND under the dimpled heatspreader (left in place). This is the "computer"; its USB0 / UART / FORCE_RECOV almost certainly exit only through the card-edge fingers, which is why there is no async console on the baseboard (§4).](vcm.jpg)
 
 ### Baseboard (vehicle-side carrier)
 
-![**Baseboard**, component side — the vehicle-side carrier that stays in the car. Carries the MOST/HUD gateway, the APiX2 video serializer, the CPLD, eMMC, radio and GPS. (Circled marks are my own teardown notes.)](photos/baseboard-top.jpg)
+![**Baseboard**, component side — the vehicle-side carrier that stays in the car. Carries the MOST/HUD gateway, the APiX2 video serializer, the CPLD, eMMC, radio and GPS. (Circled marks are my own teardown notes.)](baseboard-top.jpg)
 
-![**Baseboard**, reverse side.](photos/baseboard-bottom.jpg)
+![**Baseboard**, reverse side.](baseboard-bottom.jpg)
 
 | Chip | Marking | Function |
 |---|---|---|
@@ -162,9 +162,9 @@ run-length histograms), not read off a screenshot.
 > Connection trick without M/M jumpers: a paperclip in the female end of each analyzer lead,
 > into the through-hole. (Keep clips from touching — 2.54 mm pitch.)
 
-![The two baseboard signal/power connectors with **my handwritten pin-numbering** (frame from the 4K teardown video): **C** = the 2×12 signal header, **B** = the 2×20 power/ground header. The large QFP at top-left is the NXP **SAF7741HV**-class audio DSP. The per-pin tables below are keyed to exactly this numbering.](photos/headers-numbered.jpg)
+![The two baseboard signal/power connectors with **my handwritten pin-numbering** (frame from the 4K teardown video): **C** = the 2×12 signal header, **B** = the 2×20 power/ground header. The large QFP at top-left is the NXP **SAF7741HV**-class audio DSP. The per-pin tables below are keyed to exactly this numbering.](headers-numbered.jpg)
 
-![Zoom on the handwritten numbering along the connector edge — the **C** (2×12) and **B** (2×20) rows, with my working marks on the pins I probed.](photos/headers-numbered-crop.jpg)
+![Zoom on the handwritten numbering along the connector edge — the **C** (2×12) and **B** (2×20) rows, with my working marks on the pins I probed.](headers-numbered-crop.jpg)
 
 **My numbering convention (used throughout §4–§5).** Every test point is written **letter + column +
 row**: the connector **letter** (**C** = the 2×12 signal header, **B** = the 2×20 power/ground
@@ -225,9 +225,9 @@ All 5 pins tied = GND bus (it's the **fan connector**). No console.
 - → clock+data = a **synchronous bus (SPI/eMMC/I²S)**, not UART. An async-UART decoder *did*
   produce fake "ASCII" here — that was async framing forced onto synchronous data. Written off.
 
-![PulseView capture, **C7o** (Header C, column 7, bottom): the fast ~MHz line — **38.2 M transitions in 50 s**, run-lengths 75 %@1 µs + 25 %@2 µs (one dominant period) = the synchronous-bus **clock**.](photos/scope-c7o.png)
+![PulseView capture, **C7o** (Header C, column 7, bottom): the fast ~MHz line — **38.2 M transitions in 50 s**, run-lengths 75 %@1 µs + 25 %@2 µs (one dominant period) = the synchronous-bus **clock**.](scope-c7o.png)
 
-![**C6o** (Header C, column 6, bottom): the **data** line on the same bus — **11.4 M transitions**, run-lengths spread 1–12 µs. Clock + data on adjacent pins = a synchronous bus (SPI / eMMC / I²S), not a UART.](photos/scope-c6o.png)
+![**C6o** (Header C, column 6, bottom): the **data** line on the same bus — **11.4 M transitions**, run-lengths spread 1–12 µs. Clock + data on adjacent pins = a synchronous bus (SPI / eMMC / I²S), not a UART.](scope-c6o.png)
 
 **Slow burst link (pos4 top = C4b = clock, pos5 bottom = C5o = data), the interesting one:**
 - At 1 MHz: **C5o** = 1389 transitions/50 s (variable 1–13 µs + long idle gaps, idle-high);
