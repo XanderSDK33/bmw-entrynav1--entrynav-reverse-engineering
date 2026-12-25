@@ -338,7 +338,35 @@ flash; the real blobs need a full psdzdata, which I'm sourcing separately, not f
 
 ---
 
-## 8. What I'm asking for
+## 8. What the source documents establish (Marelli HU spec + KeenLab 2018)
+
+Beyond the bench measurements above, two documents pin down *why* the unit behaves as it does.
+
+### A. Magneti Marelli's EntryNav HU interface spec
+
+*(Derived facts only — I won't repost the proprietary document.)*
+
+- **Three-board architecture, by design.** The HU splits into a **Logic Core Board (DB, "daughter board")** = main CPU + memories = the removable NVIDIA VCM; a **Main Board (MB, "mother board")** = the vehicle-side baseboard; and a **Power Board (PB)** = audio amp + power + heatsink. The spec says the Logic Core is meant to be *replaceable* "to upgrade the logic core according to market performance requirements" — i.e. the swappable card-edge VCM is deliberate, not incidental.
+- **The harness "Debug UART" is the MCU's, not the Tegra's.** It is wired to the **secondary microcontroller (MPC5668) via a Maxim MAX3221E RS232 transceiver**, for log & trace, and is **optional** (§4.6.4). The **Tegra's** interfaces — 3× UART, 1× JTAG, 3× USB, 2× I2C, 2× SDIO, I2S/TDM — all cross the **DB↔MB card-edge**. So a connector/harness UART gives the MCU's RS232 log, never a Tegra Linux shell. Documentary match to the "no async console on any baseboard point" result above.
+- **No Wi-Fi.** A 2015 revision records "Wi-Fi deleted" — EntryNav1 ships **without a Wi-Fi radio** → no native *wireless* CarPlay/Android Auto; wireless projection needs external hardware. (Matches the r/hardwarehacking "no Wi-Fi antenna" note.)
+- **USB is host-only.** Up to **3× USB 2.0** host ports (USB1 standard; USB2/USB3 optional, USB3 = "Combox-green"), all host-side (5 V / 750 mA). No peripheral/gadget role in the design — corroborating @mahmoodali-01's kernel-config finding that the device-side USB path is disabled.
+- **Apple MFi plumbing exists — as an option.** The spec provides for an **Apple Authentication chip over I2C** (`HU_HWAPPLEAUTH`). The MFi hooks are designed in; physical population is per-variant. (Corroborates @mahmoodali-01's `libBMWiAP` / `va_API_APPLE_AUTH_CHIP_ON_OFF`.)
+- **MOST is the HUD road.** 25 Mbit/s MOST, full MOST-master + MOST/CAN gateway (UGW); the **SPC5668 drives the MOST INIC**; optional FOT optical transceiver. The factory HUD path (Tegra → SPC5668 → MOST → cluster/HUD, FBlock `0x82`) is baked into the hardware — which is why code-exec on the Tegra is the whole game.
+
+### B. KeenLab, "Experimental Security Assessment of BMW Cars" (2018)
+
+Public paper: https://keenlab.tencent.com/en/whitepapers/Experimental_Security_Assessment_of_BMW_Cars_by_KeenLab.pdf
+
+Worth stating precisely, because it's easy to over-read:
+
+- KeenLab demonstrated a **remote root shell on HU_NBT** (the Intel head unit, "hu-intel") by **bypassing the firmware code-sign mechanism** in the Central-Gateway↔NBT diagnose protocol (CVE-2018-9322 and related).
+- **HU_ENTRYNAV was in their test fleet** — an **X1 (F49)**, unit **MV-130.006.007 / TV-130.006.007** (APPL Oct 2015) — and is named as a peer head unit, **but the paper shows no EntryNav-specific root PoC.** Every demonstrated root shell is on NBT / hu-intel.
+- So **"KeenLab rooted first-gen EntryNav" overstates it** — the proven technique targets the NBT (Intel/QNX) side, not the Marelli/Tegra/Linux EntryNav1, which stays publicly unbroken.
+- **Why it still matters:** the one BMW-HU root that *has* been achieved came through the **firmware-update / code-signing** surface. That's exactly the EntryNav1 update/media-parser route — and why reading the EntryNav1 firmware offline (full PSdZData SWFL containers) is the lead worth pursuing.
+
+---
+
+## 9. What I'm asking for
 
 1. **Card-edge / VCM pinout.** Does anyone have the pinout of the NVIDIA **`900-60852`** VCM
    board or the Yamaichi **`AK 22 15366 FF`** socket — specifically **Tegra USB0 D+/D−, the
