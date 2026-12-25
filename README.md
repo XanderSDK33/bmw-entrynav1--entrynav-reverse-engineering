@@ -65,6 +65,9 @@ pool knowledge with others stuck on first-gen EntryNav.
 | Display | "CID High" 8.8", driven over a single APIX / HSD coax (bordeaux Fakra) |
 | Diagnostic address | HU answers UDS on **`0x63`**, gateway-routed over ENET (see §3) |
 
+
+> **Firmware branch note.** The same `00001ABA` bootloader shows up on at least two branches across EntryNav1 units: **110.x** (this F31, nav) and **130.x** (e.g. F30 nav `130.020`, F30 non-nav `130.008`, F48 X1 `130.026`). Same `000019FA`/`000019F8` HWEL family. RE findings may not carry 1:1 across the 110/130 split — worth tracking when matching.
+
 ---
 
 ## 2. Teardown — the unit is modular (this is the key architectural finding)
@@ -134,10 +137,14 @@ direct HSFZ, no ISTA):
   is signature-based (BMW private key); E-Sys gives no reusable key, and even with it a programming
   session only authorizes **BMW-signed** operations, not your own code. Not a code-exec path.
 
+
+**Root password — not crackable (so far).** Even if that job opened sshd, root still needs a password. The Reddit-posted DES hash `/ibCivcU3uiaE` didn't fall to dictionary + rules + incremental (John), so the credential — if recoverable — likely comes *out of* the firmware/diagnostic data, not from brute force.
+
 **Media-USB — not an RCM path.** The only user-facing USB is a single **host-mode media port**
 (armrest). The HU reads sticks from it; it is not OTG/device and firmware updates over it are
 signed + host-mode. No solder-free USB0 there.
 
+**Serial-console capture attempted — only noise.** I physically connected a 3.3 V USB-serial adapter to the most console-like baseboard point and watched for a boot log: only noise / a floating line, no login banner. Consistent with the logic-analyzer byte-analysis (§4 — that point is a rail/bus, not an async UART) and the Marelli spec (§8 — the Tegra console is on the card-edge, not the baseboard).
 **Baseboard connectors that look promising but aren't.** Two early leads died on closer inspection.
 A silver connector near the VCM slot that read like a **USB-C service port** in the first photos is
 a reflection off the shield edge — there is no such port. And the empty **Hirose / HRS connector**
