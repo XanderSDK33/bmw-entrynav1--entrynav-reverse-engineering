@@ -307,6 +307,25 @@ which needs the firmware (§7).
 method and proven wired AA on F30 330d LCI, and is fully DIY-codeable via E-Sys (CP/FSC). It
 doesn't crack EntryNav1, but it reaches the actual goal.
 
+**(4) USB-Ethernet dongle → direct HU network surface (firmware-derived, untested).**
+`etc/udev/rules.d/96-ethDLink.rules` matches a **D-Link DUB-E100 (`2001:3c05`)** or **ASIX
+AX88772B (`0b95:772b`)** USB-Ethernet adapter, names it `usbDLink0`, and `startNET.sh` gives the
+HU a static **192.168.0.2/24** — a line that does **not** traverse the gateway (which is why
+OBD-side scans read dead). Disassembly of `debug_mode_manager` shows the dongle only enumerates
+while `asix.ko` stays loaded: `do_field_mode()` loads it **iff** the CAFD `TRACE`/HUTR byte
+`0x30040B` == `0x01` (field-hybrid); `do_debug_mode()` (reached via F028) loads it unconditionally
+and also starts sshd. Two variants:
+- **TRACE=01 (normal `10 41` coding, no F028):** on `usbDLink0`, `fw-field-hyb-mode-v4` opens
+  `3490/tcp` (GENIVI `dlt-daemon` log stream), `3804/tcp+udp`, `3806/tcp` — **no SSH**. Plus three
+  interface-agnostic chains: `speech-input` **48925** (HARMAN BeComm/DSI, runs as root, imports
+  `system` + `CHBJobExecutor` — reachability of `system()` unproven, indirect dispatch),
+  `navigation-input` and `conn-static-input`.
+- **F028 / debug mode:** adds `22` (SSH) on `usbDLink0` via `debug-input-debug`.
+
+All static/firmware-derived; **nobody has yet coded TRACE=01, plugged a matching dongle and
+scanned 192.168.0.2** to see what actually *listens* (firewall-allow ≠ bound-to-interface — it may
+be `lo`-only). That one read-only test decides whether this is a usable non-F028 surface.
+
 **Cheap non-code side-step.** The baseboard **Winbond W25Q32** SPI-NOR is a plain SOIC-8 and reads
 out with a clip + a cheap programmer (no code-exec, no risk) — handy for understanding the
 SPC5668 / MOST boot side even though it can't root the Tegra by itself.
