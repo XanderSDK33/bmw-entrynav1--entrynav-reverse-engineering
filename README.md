@@ -460,3 +460,20 @@ work.
 CarPlay/AA on the centre screen — but a **dead-end for the HUD** because it isn't on MOST. That it
 already decodes the turn-by-turn data only underlines where the real wall is for everyone: the
 **MOST → cluster transport** — i.e. the head-unit route in the main post.
+
+---
+
+## Community cross-check (2026-12-28)
+
+An independent investigation of 130.026.001 / 130.016.001 / 010.006.019 reference images and a
+130.008.003 field unit compared this write-up and the issue threads. Public-safe notes:
+
+- [findings/130.026.001-crosscheck-2026-12-28.md](findings/130.026.001-crosscheck-2026-12-28.md)
+- [findings/CAFD-TRACE-HUTR-2026-12-28.md](findings/CAFD-TRACE-HUTR-2026-12-28.md)
+
+Short version: the teardown and the raw F028 observations hold. Our 130.x evidence points to a
+Tegra 2-class **T20** rather than Tegra 3, so the T30 RCM route needs a chip or RCM PID check on
+this 110.x car; F028 is gated by session 0x60 + SA level 0x15; CAFD 00000DED names HUTR **TRACE**,
+which selects hybrid/DLT, not debug/SSH; the root hash is solved; SWFL XMLs are signed but not
+encrypted. These findings come from 130.x references and do not override measurements on the
+110.x F31; corrections and counter-evidence are welcome.
