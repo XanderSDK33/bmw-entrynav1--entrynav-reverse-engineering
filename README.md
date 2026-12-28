@@ -25,7 +25,7 @@ pool knowledge with others stuck on first-gen EntryNav.
 
 ## TL;DR
 
-- EntryNav1 is **modular**: a removable **NVIDIA VCM card-edge module** (the Tegra 3 + its own
+- EntryNav1 is **modular**: a removable **NVIDIA VCM card-edge module** (the Tegra (likely T20, see §1) + its own
   Micron NAND, under a dimpled heatspreader) plugged into a **vehicle-side baseboard** (which
   carries the MOST gateway, video serializer, eMMC, GPS, radio, etc.).
 - **Network route to a shell is dead** (measured, not assumed): full TCP scan → 0 open ports,
@@ -40,7 +40,7 @@ pool knowledge with others stuck on first-gen EntryNav.
   hidden under the VCM** — no public pinout exists for the NVIDIA `900-60852` board or the
   Yamaichi `AK 22 15366 FF` socket.
 - **The remaining viable routes:** (1) **Tegra RCM / Fusée Gelée (CVE-2018-6242)** via the
-  card-edge — confirmed *applicable* to Tegra 3, not yet attempted; (2) find a bug in the
+  card-edge — applicable to the Tegra whether T20 or T30, not yet attempted; (2) find a bug in the
   **USB/update media parser** (solder-free, but needs the firmware); (3) the pragmatic fallback —
   an **EntryNav2 retrofit** (known-good SSH + AA).
 
@@ -60,7 +60,7 @@ pool knowledge with others stuck on first-gen EntryNav.
 | CAFD | **00000DED** v003.015.007 |
 | IBAD | **0000246A** · FLSL 0000246E · NAVD 00001DDF |
 | I-Step / SW | **F020-15-07-501** |
-| SoC | **NVIDIA Tegra 3** (SW string `TEGRA_R19064A` → L4T R19 era; the HU's own NIC uses NVIDIA OUI `00:04:4b`) |
+| SoC | **NVIDIA Tegra 2 (T20), most likely — but unresolved.** UART-boot zImage strings (`tegra20_*`, `board_p852`) point to T20; however the `900-60852` VCM is also linked to Tegra-3 Tesla MCU1 modules and `TEGRA_R19064A` is ambiguous, so **T20-vs-T30 is not settled until an on-car RCM-PID read** (T20=`0955:7820`, T30=`0955:70xx`). NIC uses NVIDIA OUI `00:04:4b`. |
 | Built | 18 Oct 2015, Slovakia; Class-1 laser unit |
 | Display | "CID High" 8.8", driven over a single APIX / HSD coax (bordeaux Fakra) |
 | Diagnostic address | HU answers UDS on **`0x63`**, gateway-routed over ENET (see §3) |
@@ -77,12 +77,12 @@ pool knowledge with others stuck on first-gen EntryNav.
   all under a **dimpled heatspreader** I chose not to remove. Its own serial sticker is visible in
   the photo below. (The same `900-60852` VCM reportedly appears, in pairs, in the Tesla Model S of
   that era — a possible pinout source, see §8.)
-- This carries the **Tegra 3** and is the brains. The Tegra's USB0 / FORCE_RECOV / UART almost
+- This carries the **Tegra** (likely T20, see §1) and is the brains. The Tegra's USB0 / FORCE_RECOV / UART almost
   certainly leave the module **only through the card-edge fingers**.
 - Socket on the baseboard: **Yamaichi `AK 22 15366 FF`** high-pin-count edge connector
   (MXM-like). **No public pinout** for either the NVIDIA board or this socket.
 
-![The removable **NVIDIA VCM** card-edge module — Tegra 3 + its own Micron NAND under the dimpled heatspreader (left in place). This is the "computer"; its USB0 / UART / FORCE_RECOV almost certainly exit only through the card-edge fingers, which is why there is no async console on the baseboard (§4).](vcm.jpg)
+![The removable **NVIDIA VCM** card-edge module — Tegra (likely T20) + its own Micron NAND under the dimpled heatspreader (left in place). This is the "computer"; its USB0 / UART / FORCE_RECOV almost certainly exit only through the card-edge fingers, which is why there is no async console on the baseboard (§4).](vcm.jpg)
 
 ### Baseboard (vehicle-side carrier)
 
@@ -113,10 +113,10 @@ link I measured (§4).
 
 ## 3. Measured dead-ends (so nobody re-walks them)
 
-**Network shell — DEAD.** The HU's NVIDIA-OUI interface does DHCP on the ENET segment but runs a
+**Network shell over the gateway/ENET path — DEAD.** The HU's NVIDIA-OUI interface does DHCP on the ENET segment but runs a
 full DROP firewall. A complete 1–65535 TCP connect-scan returns **zero open ports**, no RST, ICMP
 dropped → no sshd/telnet/adb/http. (I leased it an IP via Windows ICS, then scanned.) This matches
-the refused SSH/telnet others have reported. There is no network shell to find.
+the refused SSH/telnet others have reported. Note this is **field mode over the gateway**; a direct USB-Ethernet dongle in field-hybrid/debug is a separate, untested surface (see route 4).
 
 **What *does* work (but is not code-exec):** read-only diagnostics over ENET — **HSFZ over TCP
 6801** to the FEM gateway (UDS). Fine for IDs/coding/DTCs, but it's gateway-routed UDS; no
@@ -138,7 +138,7 @@ direct HSFZ, no ISTA):
   session only authorizes **BMW-signed** operations, not your own code. Not a code-exec path.
 
 
-**Root password — not crackable (so far).** Even if that job opened sshd, root still needs a password. The Reddit-posted DES hash `/ibCivcU3uiaE` didn't fall to dictionary + rules + incremental (John), so the credential — if recoverable — likely comes *out of* the firmware/diagnostic data, not from brute force.
+**Root password — our 110.x hash still unknown.** Even with sshd open, root needs a password. The community has since **solved** the Reddit-posted **130.x** DES hash `/ibCivcU3uiaE` — but that is the 130-branch credential, it did **not** open SSH, and our **110.x** unit keeps its own hash in live NAND, still unrecovered. So the credential, if reachable at all, comes *out of* the firmware/NAND, not from brute force.
 
 **Media-USB — not an RCM path.** The only user-facing USB is a single **host-mode media port**
 (armrest). The HU reads sticks from it; it is not OTG/device and firmware updates over it are
@@ -276,23 +276,23 @@ off), then reseat the fibre on reassembly — confirmed fully reversible, no dam
 
 **(1) Tegra RCM / Fusée Gelée — CVE-2018-6242.** Every Tegra before T186 (so Tegra 2/3/4) has the
 unpatchable BootROM RCM bug: unauthenticated code-exec from the USB stack, bypassing secure boot
-and SBK fuses. Confirmed applicable to **T30 (Tegra 3)** (Toradex module list; `tofurky/
+and SBK fuses. This applies to any pre-T186 Tegra; **which toolchain/PID depends on the exact chip, and T20-vs-T30 is still unresolved** (the zImage says T20 → `0955:7820`; the `900-60852`/Tesla link and the earlier draft said T30 → `0955:70xx`), so **read the RCM PID on-car before committing to either**. For the T30 case: Toradex module list; `tofurky/
 tegra30_debrick` as the toolchain: generic T30 payload + `nvflash` + a patched miniloader that
 overrides the security-mode check **in RAM**, no fuse write). The blocker is purely physical:
-**reach Tegra USB0**, which is on the card-edge. Expected RCM enumeration PID `0955:70xx/73xx`.
+**reach Tegra USB0**, which is on the card-edge. Expected RCM PID `0955:7820` (T20) or `0955:70xx/73xx` (T30) — the read that settles it.
 *Not yet attempted* — I've chosen not to pull the VCM heatspreader or cut into the card-edge yet.
 
 Practical notes for anyone trying it:
 - **Trigger can be software.** From a boot/shell prompt you set the PMC recovery bit + reset
-  (`0x2 → 0x7000E450`, then `0x10 → 0x7000E400`; T30 values still to be verified), so no physical
+  (`0x2 → 0x7000E450`, then `0x10 → 0x7000E400`; PMC base 0x7000E400 is common to T20/T30, exact values to verify on-chip), so no physical
   FORCE_RECOV strap is strictly needed *if* you already have a prompt. Otherwise it's a pad/pin to
   GND at power-on — location unknown without the card-edge pinout.
-- **Enumeration PID** in RCM/APX is `0955:70xx / 71xx / 73xx` (Ouya 7030 / Surface RT 7130 / Nexus 7
+- **Enumeration PID** in RCM/APX is `0955:7820` for **T20**, or `0955:70xx / 71xx / 73xx` for T30 (Ouya 7030 / Surface RT 7130 / Nexus 7
   7330 — SKU-dependent), on **Tegra USB0**.
 - **Host matters.** The proven toolchain wants **Linux + a USB3 (XHCI) port**; the Windows path
   (TegraRcmSmash + Zadig/libusbK on the "APX" device) is Switch/X1-oriented and **unproven on T30**.
 - The device supplies its **own BCT** via `--getbct`, so a foreign BCT/bootloader (N7, Ouya) is not
-  needed; the payload is T30-generic. A strict read-only envelope is payload → `--getbct` →
+  needed; the payload is Tegra-generation-specific (T20 vs T30 — match to the confirmed chip). A strict read-only envelope is payload → `--getbct` →
   `--read` per partition → **STOP** (never `--download` / `--sync`).
 
 **(2) USB / update media-parser bug (solder-free).** The industry pattern (CVE-2018-9322 on
