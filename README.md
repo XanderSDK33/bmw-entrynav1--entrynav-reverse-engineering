@@ -496,3 +496,35 @@ this 110.x car; F028 is gated by session 0x60 + SA level 0x15; CAFD 00000DED nam
 which selects hybrid/DLT, not debug/SSH; the root hash is solved; SWFL XMLs are signed but not
 encrypted. These findings come from 130.x references and do not override measurements on the
 110.x F31; corrections and counter-evidence are welcome.
+
+## Progress update — late December 2026 (detailed)
+
+This extends the 130.x firmware analysis from the cross-check above. **Same honesty caveat:** these are static-analysis findings from the 130.x reference images (our 110.x branch isn't in current psdzdata), observed in disassembly and **not yet demonstrated on the car**. Still **no code execution** on EntryNav1 — but several walls are lower than they looked, and there are concrete things to test. Container provenance: `225E` = LZMA-TAR (carries the integrity DB), `2466` = LZMA-UBI (the Linux rootfs with the binaries below); both unpack offline, consistent with "SWFL signed but not encrypted" above.
+
+### 1. FIS (Marelli file-integrity) is a detector, not an enforcer
+The rootfs carries a `FisIntegrityDatabase` (`00_integrity/A-*.xmlf`, namespace `magnetimarelli.com/2011/01/fis`): a per-file hash + mode/uid/gid list. It **does not gate boot or execution** on a mismatch — the worst observed consequence is a diagnostic trouble code. It covers `/etc/*`, most of `/sbin/*` (including `kisurecovery`), systemd units and libraries — but **not** `/system/bin/*` (so the `kisuswagnt` update binary itself is unmonitored) and **not** `/opt/system/etc/*` (so the KISU config below is unmonitored).
+
+### 2. The firewall is mode-based; a coding flag selects "hybrid"
+`debug_mode_manager` selects one of three rule-sets (`field` = production, `field-hyb` = hybrid, `debug`), from `/var/opt/firewall/switch` plus the CAFD HUTR **TRACE** parameter. These control files live under `/opt/system/etc/fw/`, which (per §1) FIS doesn't monitor.
+- **TRACE** = CAFD `00000DED`, datagroup `0x3004` (SYSTEM_EINSTELLUNGEN), byte `0x0B`, mask `0xFF`; enum `nicht_aktiv=00` / `ext_tracing=01` / `int_tracing=02`. Our NCD reads `00`.
+- Setting it to `01` (E-Sys FDL, L3 — reversible) selects **hybrid**: the firewall opens the **DLT log stream (3490)** and **UDS diag (3804/3806)** on `eth0` and on the USB-Ethernet interface `usbDLink0`, plus a speech data port (§3). **Port 22 (SSH) stays closed.** A full root/SSH debug mode exists but needs the `switch` file set to `debug`, which coding alone does not do.
+- `usbDLink0` comes up at a fixed **192.168.0.2** only for the two dongles whitelisted in `96-ethDLink.rules` (ASIX `0b95:772b` or D-Link DUB-E100 `2001:3c05`) — the AX88772B/DUB-E100 lead from §6, now confirmed from the udev rule. Host side is `192.168.0.1/24`.
+
+So coding gives **no shell**, but it does give a **read path into the HU internals** (live DLT logs + diag over the dongle) that wasn't reachable before — the basis for verifying everything below on-car.
+
+### 3. A root-owned service is reachable in hybrid
+In hybrid the firewall also opens the data interface of the **voice/speech service**, which runs **as root** (`User=root`, caps `CAP_DAC_OVERRIDE` + `CAP_SYS_PTRACE`) and carries a TCP receive thread. Transport is Harman **DSI via `servicebroker`** (TCP 3746), with a firewall-opened data port (48925). It's an **identified candidate code-exec surface** — the only in-binary command-exec sink is a single `system()` (a `cp -f` backup routine), and whether any network-reachable DSI method feeds it attacker-controlled strings is **unproven**. A lead to probe on-car, **not a working exploit**; the method-export table isn't statically recoverable without the DSI interface definitions.
+
+### 4. Update parser (KISU) — extraction vs. verification ordering
+`kisuswagnt` is the signature/hash gate. Two extraction paths:
+- **Normal install path:** the package is hash- and signature-verified **before** extraction to `/aufs/kisu/install_area`; then pre/post-install scripts run via `/bin/sh`. The plain "feed it an unsigned update" idea is **closed** here.
+- **Second (control-command) path:** extracts to `/tmp/kisu/control_command_chk/` with **no signature-verify call visible** in that chain, and the extractor configures libarchive without the secure flags (`archive_write_disk_set_options(0xE7)` — missing `SECURE_NODOTDOT`/`SECURE_NOABSOLUTEPATHS`/`SECURE_SYMLINKS`); the output path is `prefix + "/" + raw-tar-entry-name` with no `..` filtering. Same **path-traversal class** as the NBT `apnnavc` bug cited in §6. **Observed in disassembly, not exercised** — a concrete thing to test, not a claim.
+- The KISU config also documents its own bypass: `kisuconf.ini` `[SIGNVERIFYOPTION]` is `1` (full SHA256) on our image; BMW's own comment says mode `2` (SHA1) **bypasses SWUP signature verification**. It's read once at startup (not per-update) and isn't FIS-monitored, but it lives on a read-only FS — flipping it needs an FS-write (a foothold or a NAND rewrite), not a standalone key.
+
+### 5. Android Auto cannot be switched on by coding (settled)
+`ceconn` reads its connectivity coding bits via `libcodingdataproxy`; the "A4A" family (datagroup `0x3003`) is **MirrorLink-class** (AOAP + a terminal UI), with **no Google-Android-Auto stack or markers** anywhere in the connectivity firmware. So no coding flag turns the HU into an AA receiver — the **HU-resident bridge (your own code on the HU) stays the only route** to the goal.
+
+### Net
+Firmware is readable, FIS doesn't enforce, hybrid is coding-reachable and gives a read path plus a root service to probe, and the update parser has a second extraction path worth testing. **The code-exec question is still open** — nothing here is demonstrated on the car yet. Immediate on-car steps: confirm hybrid comes up over the dongle (3490/3804/3806 open, 22 closed), read the DLT stream, and observe which KISU path a benign update medium actually takes. Corrections, counter-evidence, and anyone able to test on a car or with a **110.x dump** — very welcome.
+
+**Dig in. ⛏️**
