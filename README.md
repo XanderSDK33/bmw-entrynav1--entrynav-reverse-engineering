@@ -12,8 +12,23 @@ realistic first milestone; turn-by-turn on the HUD is the end goal.
 
 **The one blocker.** Both steps need the same thing first: **running my own code on the head
 unit.** Everything below is the groundwork for exactly that — the hardware map, what is provably a
-dead-end, and the routes that remain. I have **not** achieved code execution yet; I'm posting to
-pool knowledge with others stuck on first-gen EntryNav.
+dead-end, and the routes that remain.
+
+> ### ⚡ STATUS UPDATE — 2026-12-30: a working SSH path now exists
+> When most of this document was written there was **no code execution** on EntryNav1. That is
+> no longer true. A **flash-based SSH unlock** (credit **@BimmerSLO**) patches
+> `debug_mode_manager` inside the stock `swfl_00002465` image and reflashes it over the normal
+> UDS programming session, using L3/L4 keys derived locally from PSdZData — and the root
+> password is now public (credit **@moreply**). We have verified every offline prerequisite on
+> our own unit and that our "110"-labelled F31 is binary-identical to the `130_026_001` target;
+> the flash itself is the one step we have not yet executed.
+>
+> **Read the whole document as the road that led here.** Where the sections below say "no code
+> execution yet" or "the one blocker", that was true at the time of writing and is preserved as
+> the measured record. The current status, the six routes with their open/closed verdicts, and
+> the exact files involved are in **[Final update — 2026-12-30](#final-update--2026-12-30-ssh-path-verified-on-car-hybrid-read-working)** at the bottom.
+
+I'm posting to pool knowledge with others stuck on first-gen EntryNav.
 
 > **About this write-up:** the most complete public probing of a first-gen BMW EntryNav
 > ("EntryNav1") head unit I can find anywhere, all obtained **non-destructively, on my own
@@ -39,10 +54,13 @@ pool knowledge with others stuck on first-gen EntryNav.
 - The Tegra's own USB0 (for RCM) and its console almost certainly only exist on the **card-edge,
   hidden under the VCM** — no public pinout exists for the NVIDIA `900-60852` board or the
   Yamaichi `AK 22 15366 FF` socket.
-- **The remaining viable routes:** (1) **Tegra RCM / Fusée Gelée (CVE-2018-6242)** via the
-  card-edge — applicable to the Tegra whether T20 or T30, not yet attempted; (2) find a bug in the
-  **USB/update media parser** (solder-free, but needs the firmware); (3) the pragmatic fallback —
-  an **EntryNav2 retrofit** (known-good SSH + AA).
+- **The remaining viable routes (updated 2026-12-30):** (1) ✅ **the flash route** — patch
+  `debug_mode_manager` inside the stock SWFL and reflash over the normal UDS programming session
+  (credit @BimmerSLO); this is now the chosen path and every offline prerequisite is verified on
+  our unit (see the Final update at the bottom); (2) a bug in the **USB/update media parser**
+  (solder-free, surface confirmed on-car but gated behind signature/filesystem-write — see Route
+  3); (3) the pragmatic fallback — an **EntryNav2 retrofit** (known-good SSH + AA). Note:
+  **Fusée Gelée (CVE-2018-6242) does NOT work on the Tegra 2 (T20)** in this unit — ruled out.
 
 **What I'm asking the community for is at the bottom.**
 
@@ -528,3 +546,171 @@ In hybrid the firewall also opens the data interface of the **voice/speech servi
 Firmware is readable, FIS doesn't enforce, hybrid is coding-reachable and gives a read path plus a root service to probe, and the update parser has a second extraction path worth testing. **The code-exec question is still open** — nothing here is demonstrated on the car yet. Immediate on-car steps: confirm hybrid comes up over the dongle (3490/3804/3806 open, 22 closed), read the DLT stream, and observe which KISU path a benign update medium actually takes. Corrections, counter-evidence, and anyone able to test on a car or with a **110.x dump** — very welcome.
 
 **Dig in. ⛏️**
+
+---
+
+## Final update — 2026-12-30: SSH path verified, on-car hybrid read working
+
+This section replaces the "still no code execution" status above. In the last 48 hours the
+picture changed: a working SSH path exists (credit @BimmerSLO), the root password is public
+(credit @moreply), and we confirmed on our own car how a "110" iDrive label maps onto the
+`130_026_001` binary. Below is **what we got working, exactly where, and where each piece of
+data came from** — so anyone can reproduce or challenge it.
+
+### Where our data comes from (provenance)
+
+Every claim in this section is tagged with one of these sources. We separate *measured on the
+car* from *offline static analysis* deliberately — they carry different weight.
+
+| Tag | Source | What it can and cannot tell us |
+|---|---|---|
+| **[CAR]** | Live F31 330d LCI xDrive, 10/2015, HU_ENTRYNAV, over ENET/HSFZ | Ground truth for this unit. Reversible reads only. |
+| **[DLT]** | DLT log stream (TCP 3490) read live over ENET after CAFD TRACE flip to hybrid | Runtime behaviour: what the HU actually does at boot and on USB insert. |
+| **[EVFS]** | Our offline `ev_fs` extract of the live HU firmware (binary `130_026_001`) | Exact binaries + shadow hash of *our* unit. Static only. |
+| **[PSdZData]** | Our PSdZData 4.63.22 tree on local disk | Stock flashable blobs + security/key material, hash-checkable. |
+| **[COMMUNITY]** | This issue thread + BimmerSLO repo | Third-party; cross-checked against our own data where possible. |
+
+### What we got working, and where
+
+| Result | Where it ran | Source | Status |
+|---|---|---|---|
+| Read HU internals live over Ethernet | On the car, laptop ↔ FEM ↔ HU | [CAR][DLT] | **Working** |
+| DLT log stream captured (260 s, 22,919 pkts) | On the car | [DLT] | **Working** |
+| "110" iDrive label == `130_026_001` binary | Offline hash compare | [EVFS][PSdZData] | **Proven** |
+| Root password verified against our hash | Offline, our shadow file | [EVFS][COMMUNITY] | **Proven** |
+| Stock flashable SWFL located + hash-matched | Local disk | [PSdZData] | **Proven** |
+| L3+L4 key material present for key derivation | Local disk | [PSdZData] | **Proven** |
+| SSH root shell on the HU | — | — | **Not yet done** (flash pending) |
+
+### How the live read path was set up (so it is reproducible) [CAR]
+
+This is the part that was not obvious and cost us the most time, so it is worth writing down:
+
+1. **CAFD TRACE flip.** CAFD `00000DED`, group 3004 byte `0x30040B` (HUTR/TRACE), set
+   field→hybrid (`00`→`01`) via E-Sys FDL coding, L3. Reversible. This opens TCP 3490 (DLT)
+   on the HU after a reboot.
+2. **A DHCP mini-server on the laptop is mandatory.** The HU will not ACK link-local traffic
+   until it gets a DHCP OFFER on its own MAC. We run a one-lease, MAC-whitelisted DHCP server
+   on the laptop; the HU then takes `169.254.99.50` and port 3490 answers. Without the DHCP
+   step, ping "works" intermittently but 3490 stays dead — that cost us an afternoon.
+3. **Read-only.** No shell, no secrets in the stream. The access self-closes on the next full
+   ignition cycle once the coding is reverted (or after any flash).
+
+Example line pulled live from our HU (first hybrid-DLT session 2026-12-29 evening; USB-insert
+test repeated 2026-12-30) [DLT]:
+```
+7512 2026/12/30 16:08:50.281699 636.2213 34 ENAT TRKS TRKS 0 log info verbose 1
+   Adding:'http://www.semanticdesktop.org/ontologies/2007/01/19/nie#description'
+```
+(Marelli's Tracker component importing NIE semantic-desktop ontologies — ordinary Linux
+userland, confirms the HU is a stock WindRiver-Linux stack, nothing BMW-specific here.)
+
+### The six routes we evaluated, and why each is open or closed
+
+#### Route 1 — CAFD TRACE flip → DLT over ENET  **[OPEN · works · non-persistent]**  [CAR][DLT]
+See the setup above. This is our live read path. It gives no shell but a genuine window into
+HU runtime behaviour, which is what let us close Route 3 with evidence instead of a guess.
+
+#### Route 2 — UDS routine `31 01 F028`  **[OPEN but equivalent to Route 1]**  [CAR]
+Over HSFZ via FEM gateway `169.254.53.92:6801` → HU addr `0x63`. Measured on the car:
+sessions `03 extendedDiag` and `60 debug` return `7F 31 7E` (subFunction not supported in
+active session); session `02 programming` is refused offline (`7F 10 22`, needs SA L5 which
+our stock keyset lacks). When ISTA itself triggers F028 inside a programming session it works
+and opens 3490 — i.e. it reaches the *same* hybrid end-state as Route 1, not a separate
+exploit. Documented so nobody re-walks it expecting a shell.
+
+#### Route 3 — USB software-update parser  **[naive path CLOSED · surface still OPEN but gated]**  [DLT]
+Hypothesis: a SWIP file placed on a USB stick makes the KISU update agent parse and install it.
+**Tested on the car across two live sessions with the DLT stream running.** What the DLT
+actually shows:
+- The stick mounts cleanly — `ceconn` mounts `/dev/sda1` (vfat) at `/media/<UUID>`; three
+  components then path-traverse it: `ceconn`, the Nepomuk media indexer (TRKM), and USBC.
+- **But KISU's SWIP scan path is the internal `/aufs/kisu/swip` on `mmcblk0p5`.**
+  `print_partitions` in the DLT confirms KISU never maps the USB mount into its own namespace,
+  so a SWIP on the USB root is never picked up. The "drop a SWIP on the stick → KISU installs
+  it" idea is **refuted with on-car evidence**, not assumed.
+- Separately, a hand-built test SWIP was rejected in ~10 ms on an XSD **namespace mismatch**
+  (our XML used `magnetimarelli.com/...`; the real schema is `bmw.com/2008/spc.data.swip`), so
+  even on the right path it needs the correct schema **and** a valid RSA signature
+  (`SIGNVERIFYOPTION=1` → SHA256+RSA — we have no signing key).
+
+The update parser is still a genuine attack surface — old `libxml2` (2.4–2.6 version strings), a
+`libarchive` TAR extractor, a vendor-documented `SIGNVERIFYOPTION=2` SHA1-bypass, and a
+`/tmp/kisu/control_command_chk` "faking senderid" auto-install path — but **every one of those
+needs either a pre-existing filesystem write or an unproven libxml2 bug**. None is a way in by
+itself today. This is exactly why Route 6 (the vendor flash path) wins: it needs no parser bug.
+
+#### Route 4 — D-Bus policy escalation  **[CLOSED for remote]**  [EVFS]
+Static analysis of all 22 D-Bus policy files on `130_026_001`: `kisu.conf` and
+`com.magnetimarelli.mount1.conf` both grant `send_destination` to `context="default"` with no
+interface/member filter — wide open on paper. But `dbus-daemon` listens only on the unix
+socket `/run/dbus/system_bus_socket` with EXTERNAL (uid-based) auth: no TCP, no inet listener.
+So D-Bus is a privilege playground *once you already have local code-exec*, and no help before
+that. Useful later, not a way in.
+
+#### Route 5 — `ceconn` AOAP/iAP2 USB fuzzing  **[STAND-DOWN]**  [EVFS]
+`ceconn` runs `User=root` with `CAP_SYS_ADMIN+DAC_OVERRIDE+CHOWN`, ELF built with no stack
+canary / no PIE / no FORTIFY, `scanf` present, parsing six AOAP SetString fields. A plausible
+root primitive on paper — but a fuzzing crash most likely bricks the USB subsystem partition
+on a HU with no external recovery port. Given Route 6 exists and is reversible, **we are
+standing down on Route 5** and keeping the notes for later.
+
+#### Route 6 — Flash a patched `debug_mode_manager` (BimmerSLO)  **[OPEN · ready to run]**  [PSdZData][EVFS]
+The chosen path. All three BimmerSLO target binaries have hash-matching source blobs in our
+PSdZData. For our build:
+```
+[PSdZData]  /d/psdzdata_full_4_63_22/psdzdata/swe/swfl/swfl_00002465.bin.130_026_001
+            size   = 30,223,722 bytes
+            sha256 = 6ed24c4891b730de4e983c248d303c4372e6995e2afb43524f2f000cae233eb7
+
+[EVFS]      live HU  debug_mode_manager-3.9.0
+            sha256 = 85d94a165fa624a454a3de3e322c904ba3724e4cfba3a977825c4035ba609fc4
+                     ( == BimmerSLO's documented original_debug_manager_sha256 for 130_026_001 )
+```
+L3+L4 are derived locally by SSH Exploiter from our PSdZData `security/*` + E-Sys
+`resource.jar` — **no external key**. Our remaining steps: `--self-test` offline, then
+`--compat-report` against the live HU, then the patch+flash with a tested stock-SWFL recovery
+path and stable power.
+
+### How any other "110" owner gets the needed files
+
+The files are BMW copyright, so they are **not** in this repo — but each is sourced
+legitimately from material an owner already has or can install:
+
+| File | Where to get it | Verify |
+|---|---|---|
+| `swfl_00002465.bin.130_026_001` (30,223,722 B) | PSdZData 4.63.22 (ISPI-Next / ISTA install) | sha256 `6ed24c48…ae233eb7` |
+| `security/sec_auth_l3.xml`, `sec_auth_l4.xml`, `sec_keyreference.xml`, `sec_security.lic` | Same PSdZData `security/` folder | present + non-empty |
+| `resource.jar` (holds the `bmw_logo.png` passphrase) | E-Sys 3.x / ISTA 4.x: `…\PSdZ\binx64\psdz\resource.jar` | zip opens, logo PNG inside |
+| `swe/btld/btld_00001aba.bin.130_026_001` | Same PSdZData | presence only |
+
+Any PSdZData from ~2020 onward with a full `swe/swfl/` tree works; some older archives
+(e.g. 4.15.23) ship an **empty** `swfl/` and will not do. If you see
+`swfl_00002465.bin.<version>` files, you have what you need. SSH Exploiter then derives
+L3+L4 itself; the only secret you add is the public root password.
+
+### Password credit
+The DES-crypt root hash `/ibCivcU3uiaE` is identical across 110-labelled, 130.016.001 and
+130.026.001 shadow files (empirically verified by @lerngaertenforchheim, and against **our own
+[EVFS] extract**). The plaintext was publicly shared by **@moreply** in issue #1 on
+2026-12-29. On the flash route, `ssh_exploiter.py` checks the password against the stock EVFS
+hash before flashing, so no live RCE is needed to use it.
+
+## Post-SSH goals on this unit (open)
+
+Once SSH is up, in order:
+
+1. **Android Auto over USB (Google protocol, not MirrorLink/A4A).** Rootfs ships
+   `libAndroid_plugin.so` and `APPLE=YES` for CarPlay but **no** `ANDROID=YES` — the existing
+   "A4A" is pre-AOAP MirrorLink. Plan: reuse @mathisverleye02-arch's iAP2 USB-transport stack
+   (MINI-EntryNav1-CarPlay, GPL-3), splice in AOAP → H2BT → H2 once `ceconn` config is
+   writable; fallback is an openauto-style AA head on the ARMv7 side into the Marelli Qt
+   compositor.
+2. **Turn-by-turn on the OEM HUD.** HUD is MOST150 FBlock `0x82` (drawing surface); EntryNav2's
+   open-source repo documents the primitive set. RE the HU-side writer (`most_fblock_82_*`),
+   then inject maneuver/distance primitives from AA nav-metadata or Waze.
+3. **Speed-camera / flitspalen on the HUD.** Parasitic on goal 2: a userland daemon pushes
+   warning glyphs to MOST `0x82` from a public DB (SCDB / Waze alerts) using the HU's own GPS.
+
+Currently at step 0 (get root). Post-SSH coordination is centralised on `BimmerSLO/entrynav1`
+(roadmap issue opened there); this repo stays the measured-truth record for 110-labelled units.
